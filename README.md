@@ -1,62 +1,57 @@
 # Unmasking the Board
 
-An unsupervised chess-analysis project that flags unusual player behavior for human review.
+**Which chess players deserve a closer look?** We compared seven anomaly detectors on a sample of 500,000 Lichess games. Of 17,909 player profiles, **312** met our rule for human review. A flag is a reason to inspect the games. It cannot establish whether someone cheated.
 
-![Unmasking the Board — behavioral anomaly detection in online chess](docs/images/presentation-cover.png)
+[Read the report](deliverables/report.pdf) · [View the slides](deliverables/final-presentation.pdf) · [See the poster](deliverables/poster.pdf) · [Explore the notebooks](notebooks/)
 
-**[Final presentation](deliverables/final-presentation.pdf)** · **[Research report](deliverables/report.pdf)** · **[Poster](deliverables/poster.pdf)** · **[Saved results](results/)**
+![First signal in each player explanation. Underdog win rate leads with 55, followed by comeback rate 38, rating volatility 36, best-move rate 35 and rating gain 33.](docs/images/review-signals.png)
 
-Machine Learning Foundations · IE University, 2026
+Take those **55** profiles. Their most unusual signal was how often they beat opponents rated more than 100 points above them. A moderator could start by replaying those games. A fast-improving player might also win far more often than their rating suggests.
 
-**Team:** Christoph, Kiril, Ali, Georgy
+The [explanation file](results/player_explanations.csv) lists three signals per player. The chart counts the first one (`top_feature_1`) and shows the five most common. These explanations compare players with their rating peers after scoring. They don’t tell us which feature caused a model to vote.
 
-## The question
+## How 17,909 profiles became 312
 
-Can patterns in a player's games help moderators decide where to look more closely, without a labeled training set of confirmed cheaters?
+We sampled the July 2016 Lichess export and focused on rapid and classical games. Players needed five games to enter the analysis and **15 to qualify for review**. That left 12,738 eligible players.
 
-We turn game records into player-level features, compare seven anomaly detectors, and combine three of them into a review shortlist. A flag means **statistically unusual behavior**, not proof of cheating. The system does not automatically ban players.
+Three detectors vote on each profile. **Local Outlier Factor (LOF)** compares a player with their neighbours, an **autoencoder** tries to reconstruct the profile, and a **one-class SVM** checks whether it falls outside the region learned from training data.
 
-## From games to a review shortlist
+| Votes among eligible players | Players | Decision |
+| --- | ---: | --- |
+| None | 11,435 | Leave out |
+| One | 991 | Leave out |
+| Two | 258 | Review |
+| All three | 54 | Review first |
 
-| Stage | What the project does |
-| --- | --- |
-| Data | Samples 500,000 games from the July 2016 Lichess export of 6.25 million games, focusing on rapid and classical time controls |
-| Players | Analyzes 17,909 players with at least five games; 12,738 with at least 15 games are eligible for ensemble flags |
-| Features | Builds 21 behavioral and chess-accuracy features, including win-rate deviation, game length, opening depth, rating volatility, and centipawn-loss measures |
-| Split | Separates players into 70% training, 15% validation, and 15% test sets before fitting normalization; rating-band statistics and scaling use training players |
-| Models | Compares Z-Score, Isolation Forest, Local Outlier Factor (LOF), One-Class SVM, Autoencoder, ACPLSubAutoencoder, and HDBSCAN |
-| Ensemble | Flags eligible players when at least two of LOF, Autoencoder, and One-Class SVM agree; three-way agreement forms a smaller shortlist |
+The 312 cases represent **2.45% of eligible players**. The [saved votes](results/all_player_results.csv) include everyone, so filter on `ensemble_flag` to reproduce the shortlist. Counting votes alone would include 536 players with too few games.
 
-The ensemble flags **312 players**: **1.7% of all 17,909 players**, or **about 2.5% of the 12,738 flagging-eligible players**. These are review candidates, not confirmed positives.
+## Where the model struggled
 
-## Results — and what they measure
+We had no confirmed cheating labels. Instead, we added synthetic profiles to the held-out test set and asked how many ranked near the top. LOF scored highest on the first test.
 
-With no confirmed cheating labels for evaluation, the project tests recovery of deliberately injected synthetic anomalies. The primary `subtle` strategy shifts a subset of features; `realistic_cheater` changes accuracy signals while preserving normal-looking behavioral features.
+| Synthetic test | Cases recovered by LOF | ROC-AUC | Average precision |
+| --- | --- | ---: | ---: |
+| Shift a subset of features in real profiles (`subtle`) | **31 of 50** in the top 50 | 0.971 | 0.720 |
+| Improve accuracy and outcomes while keeping routine play patterns typical (`realistic_cheater`) | **1 of 100** in the top 100 | 0.740 | 0.065 |
 
-| LOF test scenario | ROC-AUC | Average precision | Recall@k |
-| --- | ---: | ---: | ---: |
-| Subtle synthetic injection | **0.971** | **0.720** | **0.62** at k = 50 |
-| Accuracy-only synthetic evasion (`realistic_cheater`) | **0.740** | **0.065** | **0.01** at k = 100 |
+The second test shows why a high ROC-AUC can still leave a moderator with a poor shortlist. Each test used a different number of synthetic cases and review slots. Neither measures the share of real cheaters caught.
 
-Values are rounded from [`holdout_evaluation.csv`](results/holdout_evaluation.csv). The scenarios use different injection counts and k values; they probe different failure modes rather than measuring real-world detection accuracy. Five-fold training-set CV gives LOF **ROC-AUC 0.959 ± 0.030** (mean ± standard deviation in the [saved CV table](results/cv_summary.csv)).
+[All seven detectors on the test set](results/holdout_evaluation.csv) · [How we generated the profiles](src/validation.py) · [Why only three models vote](decisions.md)
 
-![Test-set ROC curves under subtle synthetic injection](results/roc_curves_subtle.png)
+<details>
+<summary>Training split, features and model comparison</summary>
 
-LOF performs strongly on the primary synthetic benchmark, but the harder accuracy-only scenario exposes a clear limit. Clock-based features, such as variation in move time, are a proposed next step requiring suitable clock-annotated data; this repository does not establish that they solve the problem.
+We split players into 70% training, 15% validation and 15% test sets. We used training players to fit scaling and rating-band statistics. The [21 features](results/feature_importance.csv) include win rate relative to expectations, game length, opening depth, rating changes and centipawn loss.
 
-![UMAP overview of players and ensemble flags](results/umap_overview.png)
+Alongside the three voters, we evaluated a Z-score baseline, Isolation Forest, HDBSCAN and an autoencoder focused on move accuracy. On the subtle benchmark, LOF’s [five-fold training-set ROC-AUC](results/cv_summary.csv) was 0.959 ± 0.030 (mean ± standard deviation).
 
-The projection helps inspect where flagged players sit in feature space. It is a diagnostic visualization, not validation of cheating labels. Model disagreement and feature-level explanations support human review.
+![Test ROC curves for five detectors on the subtle benchmark. LOF leads with an area under the curve of 0.971.](results/roc_curves_subtle.png)
 
-## Explore without running an experiment
-
-- **[Final presentation](deliverables/final-presentation.pdf):** question, data, seven detectors, results, and failure analysis.
-- **[Report](deliverables/report.pdf) and [poster](deliverables/poster.pdf):** the research write-up and visual summary.
-- **[Player results](results/all_player_results.csv) and [explanations](results/player_explanations.csv):** scores, ensemble flags, and feature-level context.
-- **[Decision log](decisions.md):** methodological choices and revisions.
-- **[Notebooks](notebooks/):** EDA, preprocessing, and modeling on the smaller included dataset. Their outputs differ from the full-data research results; notebook 03 also loads saved full-run results for comparison.
+</details>
 
 ## Reproduce the work
+
+**For a quick walkthrough**, the repo includes 20,058 games in [games.csv](data/raw/games.csv). The notebooks use this smaller dataset, so their numbers differ from the full experiment. [Notebook 03](notebooks/03_modeling.ipynb) also reads the saved full-run results for comparison.
 
 Use **Python 3.10+**; the project recommends 3.12. Install the listed dependencies in a virtual environment:
 
@@ -76,7 +71,7 @@ python -c "from src.data_loader import load_raw; print(load_raw().shape)"
 jupyter lab notebooks/01_eda.ipynb
 ```
 
-The eight existing tests check feature aggregation and feature-matrix behavior. The included Kaggle mirror, `data/raw/games.csv`, has 20,058 rows and 16 columns. It supports the smaller notebook walkthrough without downloading the full research dataset.
+The eight tests check feature aggregation and feature-matrix behavior. The small dataset should load with shape `(20058, 16)`.
 
 ### Full research pipeline
 
@@ -102,3 +97,7 @@ Optional Stockfish analysis of the small dataset uses `STOCKFISH_PATH` or a `sto
 | [`src/validation.py`](src/validation.py) | Synthetic injection and evaluation |
 | [`src/interpretation.py`](src/interpretation.py) | Diagnostics and explanations |
 | [`src/pipeline.py`](src/pipeline.py) | Experiment orchestration |
+
+---
+
+Machine Learning Foundations · IE University, 2026 · Christoph, Kiril, Ali and Georgy
